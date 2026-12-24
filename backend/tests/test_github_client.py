@@ -136,23 +136,32 @@ def test_ignores_full_name_that_does_not_match_the_request():
     assert (meta.owner, meta.name) == ("octocat", "Hello-World")
 
 
-def test_branch_name_is_url_encoded_but_keeps_slashes():
+@pytest.mark.parametrize(
+    "branch_name, encoded",
+    [
+        ("release/2026", b"release%2F2026"),
+        ("feature/new thing", b"feature%2Fnew%20thing"),
+        ("a/b/c", b"a%2Fb%2Fc"),
+        ("v1.0#beta", b"v1.0%23beta"),
+    ],
+)
+def test_branch_name_is_fully_url_encoded_including_slashes(branch_name, encoded):
+    # FakeGitHub routes match on the decoded path, so the route key uses the plain name.
+    # The raw request path is what actually goes over the wire, so that is what we assert on.
     routes = {
         (API, REPO_PATH): httpx.Response(
             200,
-            json={"full_name": "octocat/Hello-World", "private": False, "default_branch": "feature/new thing", "size": 1},
+            json={"full_name": "octocat/Hello-World", "private": False, "default_branch": branch_name, "size": 1},
         ),
-        (API, f"{REPO_PATH}/branches/feature/new thing"): httpx.Response(
+        (API, f"{REPO_PATH}/branches/{branch_name}"): httpx.Response(
             200, json={"commit": {"sha": SHA}}
         ),
     }
     fake = FakeGitHub(routes)
     with make_client(fake) as client:
         meta = client.get_repository_metadata(REF)
-    assert meta.default_branch == "feature/new thing"
-    assert fake.requests[1].url.raw_path.endswith(
-        b"/branches/feature%2Fnew%20thing"
-    )
+    assert meta.default_branch == branch_name
+    assert fake.requests[1].url.raw_path == REPO_PATH.encode() + b"/branches/" + encoded
 
 
 @pytest.mark.parametrize(
