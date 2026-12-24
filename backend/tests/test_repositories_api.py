@@ -1,11 +1,17 @@
+import io
+import zipfile
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.dependencies import get_github_client
 from app.main import app
 from app.services.github.client import GitHubClient
+from app.services.ingestion import pipeline
+from app.services.ingestion.archive import ArchiveTooLarge
+from app.services.ingestion.file_filter import FilterLimits
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 REPO_PATH = "/repos/facebook/react"
@@ -17,8 +23,27 @@ def refuse_network(request):
     raise AssertionError(f"Test tried to call GitHub: {request.url}")
 
 
+def make_zip(files):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(f"facebook-react-0123456/{name}", content)
+    return buffer.getvalue()
+
+
+ARCHIVE = make_zip({"README.md": "# React\n", "src/index.js": "export {};\n", ".env": "A=1\n"})
+
+
 @pytest.fixture(autouse=True)
-def fake_github():
+def workspace(tmp_path):
+    # Without this, the tests would download into your real workspace folder.
+    folder = tmp_path / "workspace"
+    app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None, workspace_dir=folder)
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def fake_github(workspace):
     # Every test starts with a GitHub that fails the test if it is contacted. Tests that
     # expect a GitHub call replace state["handler"]. No test ever touches the real network.
     state = {"handler": refuse_network}
@@ -39,6 +64,10 @@ def fake_github():
 
 
 def github_ok(request):
+    if request.url.host == "codeload.github.com":
+        return httpx.Response(200, content=ARCHIVE)
+    if request.url.path == f"{REPO_PATH}/zipball/{SHA}":
+        return httpx.Response(302, headers={"location": "https://codeload.github.com/f/r/zip"})
     if request.url.path == REPO_PATH:
         return httpx.Response(
             200,
@@ -57,11 +86,18 @@ def repo_responds_with(response):
     return handler
 
 
-def test_valid_url_returns_repository_metadata(fake_github):
+def test_valid_url_ingests_the_repository(fake_github, workspace):
     fake_github["handler"] = github_ok
     response = client.post("/api/repositories", json={"url": "https://github.com/facebook/react"})
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    assert (workspace / body["job_id"] / "repo" / "src" / "index.js").is_file()
+    assert body == {
+        "job_id": body["job_id"],
+        "files_kept": 2,
+        "languages": {"markdown": 1, "javascript": 1},
+        "skipped": {"secret file": 1},
+        "partial": False,
         "owner": "facebook",
         "name": "react",
         "full_name": "facebook/react",
@@ -152,3 +188,47 @@ def test_empty_repository_returns_422(fake_github):
     fake_github["handler"] = handler
     response = client.post("/api/repositories", json={"url": "https://github.com/facebook/react"})
     assert response.status_code == 422
+
+
+def github_with_archive(content):
+    def handler(request):
+        if request.url.host == "codeload.github.com":
+            return httpx.Response(200, content=content)
+        return github_ok(request)
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"not a zip", make_zip({"../../evil.py": "x"})],
+    ids=["damaged", "zip-slip"],
+)
+def test_a_bad_archive_returns_422_and_leaves_nothing_behind(fake_github, workspace, content):
+    fake_github["handler"] = github_with_archive(content)
+    response = client.post("/api/repositories", json={"url": "https://github.com/facebook/react"})
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], str)
+    assert list(workspace.iterdir()) == []
+
+
+def test_an_archive_that_is_too_large_returns_413(fake_github, monkeypatch):
+    def too_large(*args, **kwargs):
+        raise ArchiveTooLarge("Archive expands to more data than allowed.")
+
+    monkeypatch.setattr(pipeline, "extract_archive", too_large)
+    fake_github["handler"] = github_ok
+    response = client.post("/api/repositories", json={"url": "https://github.com/facebook/react"})
+    assert response.status_code == 413
+    assert response.json() == {"detail": "Archive expands to more data than allowed."}
+
+
+def test_response_says_when_the_index_is_partial(fake_github, monkeypatch):
+    real_filter = pipeline.filter_files
+    monkeypatch.setattr(
+        pipeline, "filter_files", lambda root, limits=None: real_filter(root, FilterLimits(max_files=1))
+    )
+    fake_github["handler"] = github_ok
+    response = client.post("/api/repositories", json={"url": "https://github.com/facebook/react"})
+    assert response.json()["partial"] is True
+    assert response.json()["files_kept"] == 1

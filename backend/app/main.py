@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import repositories
 from app.services.github.client import GitHubError, GitHubRateLimited
+from app.services.ingestion.archive import ArchiveError, ArchiveTooLarge
 
 app = FastAPI(
     title="RepoLens API",
@@ -20,6 +21,13 @@ def handle_github_error(request: Request, exc: GitHubError) -> JSONResponse:
     if isinstance(exc, GitHubRateLimited) and exc.retry_after is not None:
         headers["Retry-After"] = str(exc.retry_after)
     return JSONResponse(status_code=exc.http_status, content={"detail": str(exc)}, headers=headers)
+
+
+@app.exception_handler(ArchiveError)
+def handle_archive_error(request: Request, exc: ArchiveError) -> JSONResponse:
+    # The server is fine; it is this repository's contents that we will not process.
+    status = 413 if isinstance(exc, ArchiveTooLarge) else 422
+    return JSONResponse(status_code=status, content={"detail": str(exc)})
 
 
 @app.get("/health")

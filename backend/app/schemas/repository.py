@@ -16,3 +16,11 @@ class RepositoryResponse(BaseModel):
     commit_sha: str
     is_private: bool
     size_kb: int
+    # Names the folder under the workspace that holds this repository's files.
+    job_id: str
+    files_kept: int
+    languages: dict[str, int]
+    # How many paths were left out, by reason. A skipped folder counts once.
+    skipped: dict[str, int]
+    # True when a size or path limit left files out, so answers may miss parts of the code.
+    partial: bool
