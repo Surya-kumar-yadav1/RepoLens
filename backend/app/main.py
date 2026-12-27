@@ -1,10 +1,12 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from app.api.routes import repositories, search
+
+from app.api.routes import chat, repositories, search
 from app.services.github.client import GitHubError, GitHubRateLimited
 from app.services.ingestion.archive import ArchiveError, ArchiveTooLarge
 from app.services.ingestion.embedder import EmbeddingError
 from app.services.ingestion.indexer import IndexingError
+from app.services.rag.llm import LLMError
 from app.services.retrieval.vector_store import VectorStoreError
 
 app = FastAPI(
@@ -15,6 +17,7 @@ app = FastAPI(
 
 app.include_router(repositories.router)
 app.include_router(search.router)
+app.include_router(chat.router)
 
 
 @app.exception_handler(GitHubError)
@@ -36,6 +39,7 @@ def handle_archive_error(request: Request, exc: ArchiveError) -> JSONResponse:
 @app.exception_handler(EmbeddingError)
 @app.exception_handler(IndexingError)
 @app.exception_handler(VectorStoreError)
+@app.exception_handler(LLMError)
 def handle_search_error(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=exc.http_status, content={"detail": str(exc)})
 

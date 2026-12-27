@@ -32,7 +32,11 @@ class Settings(BaseSettings):
     # Set QDRANT_URL=http://localhost:6333 to use a Qdrant server instead.
     qdrant_url: str | None = None
     qdrant_path: Path = BACKEND_DIR / "data" / "qdrant"
-
+        # The model that writes answers. Changing it needs no re-indexing.
+    llm_model: str = "gemini-3.8-flash"
+    # How many chunks to retrieve, and how much code (in characters) to send with a question.
+    chat_search_limit: int = 8
+    max_context_chars: int = 30_000
 
 @lru_cache
 def get_settings() -> Settings:

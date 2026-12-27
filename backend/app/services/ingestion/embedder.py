@@ -57,7 +57,9 @@ class GeminiEmbedder:
         self._sleep = sleep
         # The key goes in a header, never in the URL, because URLs end up in logs.
         self._http = httpx.Client(
-            headers={"x-goog-api-key": api_key}, timeout=60.0, transport=transport
+            headers={"x-goog-api-key": api_key},
+            timeout=httpx.Timeout(30.0, connect=10.0),
+            transport=transport,
         )
 
     def close(self) -> None:
@@ -108,6 +110,7 @@ class GeminiEmbedder:
             except httpx.HTTPError as exc:
                 if last:
                     raise EmbeddingError("Could not reach Gemini.") from exc
+                logger.warning("Gemini network error (%s), retrying in %.0fs", type(exc).__name__, wait)
                 self._sleep(wait)
                 continue
 
