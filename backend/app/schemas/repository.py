@@ -24,3 +24,6 @@ class RepositoryResponse(BaseModel):
     skipped: dict[str, int]
     # True when a size or path limit left files out, so answers may miss parts of the code.
     partial: bool
+    chunk_count: int
+    # Files that could not be chunked at all.
+    files_failed: int

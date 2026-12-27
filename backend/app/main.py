@@ -1,9 +1,11 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-
-from app.api.routes import repositories
+from app.api.routes import repositories, search
 from app.services.github.client import GitHubError, GitHubRateLimited
 from app.services.ingestion.archive import ArchiveError, ArchiveTooLarge
+from app.services.ingestion.embedder import EmbeddingError
+from app.services.ingestion.indexer import IndexingError
+from app.services.retrieval.vector_store import VectorStoreError
 
 app = FastAPI(
     title="RepoLens API",
@@ -12,6 +14,7 @@ app = FastAPI(
 )
 
 app.include_router(repositories.router)
+app.include_router(search.router)
 
 
 @app.exception_handler(GitHubError)
@@ -28,6 +31,13 @@ def handle_archive_error(request: Request, exc: ArchiveError) -> JSONResponse:
     # The server is fine; it is this repository's contents that we will not process.
     status = 413 if isinstance(exc, ArchiveTooLarge) else 422
     return JSONResponse(status_code=status, content={"detail": str(exc)})
+
+
+@app.exception_handler(EmbeddingError)
+@app.exception_handler(IndexingError)
+@app.exception_handler(VectorStoreError)
+def handle_search_error(request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=exc.http_status, content={"detail": str(exc)})
 
 
 @app.get("/health")

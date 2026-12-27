@@ -98,6 +98,8 @@ def test_valid_url_ingests_the_repository(fake_github, workspace):
         "languages": {"markdown": 1, "javascript": 1},
         "skipped": {"secret file": 1},
         "partial": False,
+        "chunk_count": 2,
+        "files_failed": 0,
         "owner": "facebook",
         "name": "react",
         "full_name": "facebook/react",

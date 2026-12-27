@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.services.github.client import GitHubClient, RepositoryMetadata
 from app.services.ingestion.archive import ExtractionLimits, ExtractionResult, extract_archive
+from app.services.ingestion.chunker import ChunkLimits, ChunkResult, chunk_repository, write_chunks
 from app.services.ingestion.file_filter import FilterLimits, FilterResult, filter_files
 from app.services.ingestion.url_validator import GitHubRepoRef
 
@@ -29,6 +30,7 @@ class IngestionResult:
     # Later steps must read only the files listed here. The extracted folder also holds
     # everything the filter rejected, including any secrets committed to the repository.
     filtered: FilterResult
+    chunking: ChunkResult
 
     @property
     def skipped(self):
@@ -36,6 +38,8 @@ class IngestionResult:
 
     @property
     def is_partial(self) -> bool:
+        if self.chunking.truncated or self.chunking.failed:
+            return True
         return any(entry.reason in _LIMIT_REASONS for entry in self.skipped)
 
 
@@ -46,6 +50,7 @@ def ingest_repository(
     *,
     extraction_limits: ExtractionLimits | None = None,
     filter_limits: FilterLimits | None = None,
+    chunk_limits: ChunkLimits | None = None,
 ) -> IngestionResult:
     # It takes a GitHubRepoRef, not a URL, so only validated input can reach this point.
     # Metadata comes first: a missing, private or oversized repository fails before we
@@ -65,13 +70,25 @@ def ingest_repository(
         # Everything is extracted now, so the zip would only waste disk.
         archive.path.unlink()
         filtered = filter_files(extraction.root, filter_limits)
+        chunking = chunk_repository(filtered, chunk_limits)
+        # Saved next to the repository, for the embedding step and so you can look at them.
+        write_chunks(
+            job_dir / "chunks.jsonl",
+            chunking.chunks,
+            repository=metadata.full_name,
+            commit_sha=metadata.commit_sha,
+        )
     except BaseException:
         # All or nothing: a failed request leaves no half-finished job behind.
         _remove_job(job_dir)
         raise
 
     return IngestionResult(
-        job_id=job_id, metadata=metadata, extraction=extraction, filtered=filtered
+        job_id=job_id,
+        metadata=metadata,
+        extraction=extraction,
+        filtered=filtered,
+        chunking=chunking,
     )
 
 

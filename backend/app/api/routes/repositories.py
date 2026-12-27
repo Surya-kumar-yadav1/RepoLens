@@ -44,4 +44,6 @@ def add_repository(
         languages=Counter(f.language for f in result.filtered.files),
         skipped=Counter(entry.reason for entry in result.skipped),
         partial=result.is_partial,
+        chunk_count=len(result.chunking.chunks),
+        files_failed=len(result.chunking.failed),
     )

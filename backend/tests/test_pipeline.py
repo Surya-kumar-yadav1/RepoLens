@@ -1,13 +1,13 @@
 import io
 import zipfile
 from pathlib import Path
-
+import json
 import httpx
 import pytest
-
+from app.services.ingestion.chunker import ChunkLimits
 from app.core.config import Settings
 from app.services.github.client import GitHubClient, GitHubUnavailable, RepositoryNotFound
-from app.services.ingestion import pipeline
+from app.services.ingestion import chunker, pipeline
 from app.services.ingestion.archive import (
     ArchiveTooLarge,
     ExtractionLimits,
@@ -81,7 +81,7 @@ def test_downloads_extracts_and_filters_into_one_job_folder(tmp_path):
     assert {s.path for s in result.skipped} == {".env", "node_modules/"}
     # The extracted files stay for the next milestone, the zip does not.
     assert (job_dir / "repo" / "src" / "app.py").read_text() == "print(1)\n"
-    assert sorted(p.name for p in job_dir.iterdir()) == ["repo"]
+    assert sorted(p.name for p in job_dir.iterdir()) == ["chunks.jsonl", "repo"]
     # The download is for the exact commit, not for a branch.
     assert f"/repos/octocat/Hello-World/zipball/{SHA}" in fake.paths
     assert result.metadata.commit_sha == SHA
@@ -155,3 +155,31 @@ def test_a_path_too_long_for_windows_marks_the_result_partial(tmp_path):
 
     assert [f.path for f in result.filtered.files] == ["a.py"]
     assert result.is_partial
+
+
+
+def test_chunks_are_saved_with_the_repository_and_commit(tmp_path):
+    result = run(tmp_path, FakeGitHub(make_zip(FILES)))
+    saved = (tmp_path / result.job_id / "chunks.jsonl").read_text(encoding="utf-8")
+    records = [json.loads(line) for line in saved.splitlines()]
+    assert [(r["file_path"], r["content"]) for r in records] == [
+        ("README.md", "# hi"),
+        ("src/app.py", "print(1)"),
+    ]
+    assert {(r["repository"], r["commit_sha"]) for r in records} == {("octocat/Hello-World", SHA)}
+    assert "SECRET" not in saved
+
+
+def test_hitting_the_chunk_limit_marks_the_result_partial(tmp_path):
+    result = run(tmp_path, FakeGitHub(make_zip(FILES)), chunk_limits=ChunkLimits(max_chunks=1))
+    assert result.is_partial
+
+
+def test_a_file_that_cannot_be_chunked_marks_the_result_partial(tmp_path, monkeypatch):
+    def crash(*args, **kwargs):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(chunker, "chunk_file", crash)
+    result = run(tmp_path, FakeGitHub(make_zip(FILES)))
+    assert result.is_partial
+    assert result.chunking.failed == ("README.md", "src/app.py")
