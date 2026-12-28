@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -27,3 +29,24 @@ class RepositoryResponse(BaseModel):
     chunk_count: int
     # Files that could not be chunked at all.
     files_failed: int
+
+
+class RepositorySummary(BaseModel):
+    job_id: str
+    repository: str
+    commit_sha: str
+    file_count: int
+    chunk_count: int
+    # False: indexing never finished, or the embedding settings changed since.
+    indexed: bool
+    added_at: datetime
+
+
+class RepositoryListResponse(BaseModel):
+    repositories: list[RepositorySummary]
+
+
+class FileContentResponse(BaseModel):
+    file_path: str
+    language: str
+    content: str

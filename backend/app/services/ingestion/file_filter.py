@@ -259,6 +259,14 @@ def _inspect(path: Path, label: str, limits: FilterLimits) -> tuple[SourceFile |
 
     return SourceFile(path=label, language=language, size_bytes=len(data), encoding=encoding), ""
 
+def read_source_text(path: Path, max_bytes: int) -> str | None:
+    # Decodes a file the same way the filter did, with the same line endings the chunker
+    # saw, so that cited line numbers still match.
+    data = _read_bounded(path, max_bytes)
+    decoded = None if data is None else _decode(data)
+    if decoded is None:
+        return None
+    return decoded[0].replace("\r\n", "\n").replace("\r", "\n")
 
 def _read_bounded(path: Path, max_bytes: int) -> bytes | None:
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)

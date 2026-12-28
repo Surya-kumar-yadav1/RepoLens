@@ -8,6 +8,8 @@ from app.services.ingestion.embedder import EmbeddingError
 from app.services.ingestion.indexer import IndexingError
 from app.services.rag.llm import LLMError
 from app.services.retrieval.vector_store import VectorStoreError
+from app.api.routes import chat, repositories, search
+from app.services.rag.llm import LLMError
 
 app = FastAPI(
     title="RepoLens API",
@@ -18,7 +20,7 @@ app = FastAPI(
 app.include_router(repositories.router)
 app.include_router(search.router)
 app.include_router(chat.router)
-
+app.include_router(chat.router)
 
 @app.exception_handler(GitHubError)
 def handle_github_error(request: Request, exc: GitHubError) -> JSONResponse:
